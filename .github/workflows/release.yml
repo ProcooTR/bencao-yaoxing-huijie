@@ -1,0 +1,191 @@
+name: Build and Release (Android & iOS)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Release tag name (e.g. v1.2.0)"
+        required: true
+        default: "v1.2.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build_android:
+    name: Build Android APKs & Run Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Determine release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ inputs.tag_name }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Dart/Flutter dependencies
+        run: flutter pub get
+
+      - name: Run flutter analyze
+        run: flutter analyze
+
+      - name: Run flutter test
+        run: flutter test
+
+      - name: Restore Android signing keystore from Secrets
+        run: |
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > android/app/bencao-release.jks
+          cat << 'EOF' > android/key.properties
+          storePassword=${{ secrets.ANDROID_STORE_PASSWORD }}
+          keyPassword=${{ secrets.ANDROID_KEY_PASSWORD }}
+          keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}
+          storeFile=bencao-release.jks
+          EOF
+
+      - name: Build universal APK
+        run: flutter build apk --release
+
+      - name: Build split-per-abi APKs
+        run: flutter build apk --release --split-per-abi
+
+      - name: Stage Android artifacts
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          mkdir -p dist-android
+          cp build/app/outputs/flutter-apk/app-release.apk "dist-android/bencao-yaoxing-huijie-${TAG}-universal.apk"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist-android/bencao-yaoxing-huijie-${TAG}-arm64-v8a.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist-android/bencao-yaoxing-huijie-${TAG}-armeabi-v7a.apk"
+          ls -lh dist-android
+
+      - name: Upload Android build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apks
+          path: dist-android/*.apk
+
+  build_ios:
+    name: Build Unsigned iOS IPA
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Determine release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ inputs.tag_name }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Pillow for icon generation
+        run: python3 -m pip install pillow
+
+      - name: Generate and configure iOS project
+        run: |
+          if [ ! -d ios ]; then
+            flutter create --platforms=ios --org com.bencao --project-name bencao_app .
+          fi
+          python3 scripts/configure_ios.py
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+
+      - name: Build unsigned iOS Runner.app
+        run: flutter build ios --release --no-codesign
+
+      - name: Package unsigned IPA
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          mkdir -p dist-ios Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/Runner.app
+          zip -qr "dist-ios/bencao-yaoxing-huijie-${TAG}-ios-unsigned.ipa" Payload
+          rm -rf Payload
+          ls -lh dist-ios
+
+      - name: Upload iOS build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa
+          path: dist-ios/*.ipa
+
+  publish_release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [build_android, build_ios]
+    steps:
+      - name: Determine release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ inputs.tag_name }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download Android APKs
+        uses: actions/download-artifact@v4
+        with:
+          name: android-apks
+          path: release-assets
+
+      - name: Download iOS IPA
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-ipa
+          path: release-assets
+
+      - name: Verify release assets
+        run: ls -lh release-assets
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "《历代本草药性汇解》 ${{ steps.meta.outputs.tag }}"
+          draft: false
+          prerelease: false
+          files: release-assets/*
+          body: |
+            ## 《历代本草药性汇解》离线检索 App ${{ steps.meta.outputs.tag }}
+
+            基于马子密、傅延龄主编《历代本草药性汇解》整理制作，100% 离线运行，无任何联网权限。
+
+            ### 本版更新内容（v1.2.0）
+            1. **乱码与生僻字全面校对**：依据参考文本与中医古籍原典校勘修复 141 处乱码、缺字与《熟地黄》截断；内嵌开源轻量级生僻字回退字体（`LXGW WenKai` 子集，SIL OFL 1.1），确保生僻汉字在 Android / iOS 全机型完整显示。
+            2. **检索跳转体验优化**：检索药名 / 拼音 / 临床用名匹配点入详情页后，自动显示全部「本草汇言」与「现代药理」内容并保留关键词高亮；全文匹配点入仍仅显示命中条文并高亮。
+            3. **界面细节与关于页完善**：目录切换栏简化为「按首字母」「按功效分类」；「我的」栏目底部新增「关于」信息卡片（支持一键复制项目地址与联系邮箱）。
+            4. **新增 iOS 安装包支持**：提供未签名 `.ipa` 安装文件，支持 AltStore / SideStore / Sideloadly / TrollStore 自签安装。
+
+            ### 安装包下载指引
+            - **Android 主流手机（推荐）**：下载 `bencao-yaoxing-huijie-${{ steps.meta.outputs.tag }}-arm64-v8a.apk`
+            - **Android 通用全架构（不确定机型时选此项）**：下载 `bencao-yaoxing-huijie-${{ steps.meta.outputs.tag }}-universal.apk`
+            - **Android 老旧 32 位机型**：下载 `bencao-yaoxing-huijie-${{ steps.meta.outputs.tag }}-armeabi-v7a.apk`
+            - **iOS（iPhone / iPad，iOS 13.0+）**：下载 `bencao-yaoxing-huijie-${{ steps.meta.outputs.tag }}-ios-unsigned.ipa`（需通过 AltStore / SideStore / Sideloadly 或巨魔 TrollStore 签名安装）
