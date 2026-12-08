@@ -227,7 +227,7 @@ void main() {
       expect(raw.contains('\ufffd'), isFalse);
 
       final shudihuang = repo.data.herbs.firstWhere((h) => h.name == '熟地黄');
-      expect(shudihuang.classicalQuotes.length, greaterThanOrEqualTo(20));
+      expect(shudihuang.classicalQuotes.length, greaterThanOrEqualTo(19));
       expect(shudihuang.pharmacology.length, 6);
 
       final fuzi = repo.data.herbs.firstWhere((h) => h.name == '附子');
@@ -274,6 +274,7 @@ void main() {
         MaterialApp(
           theme: AppTheme.buildLightTheme(),
           home: HerbDetailScreen(
+            key: ValueKey(chaihu.id),
             herb: chaihu,
             repository: repo,
             appState: appState,

@@ -77,6 +77,20 @@ class _HerbDetailScreenState extends State<HerbDetailScreen>
   }
 
   @override
+  void didUpdateWidget(covariant HerbDetailScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.herb.id != widget.herb.id) {
+      final quotes = widget.herb.classicalQuotes;
+      _quoteExpanded = List<bool>.filled(quotes.length, true);
+      _quoteKeys = List<GlobalKey>.generate(quotes.length, (_) => GlobalKey());
+      _inHerbQuery = widget.initialSearchQuery.trim();
+      _filterQuotesByQuery = widget.filterQuotesByInitialQuery;
+      _showInHerbSearch = _inHerbQuery.isNotEmpty && _filterQuotesByQuery;
+      _inHerbSearchController.text = _filterQuotesByQuery ? _inHerbQuery : '';
+    }
+  }
+
+  @override
   void dispose() {
     _tabController.dispose();
     _inHerbSearchController.dispose();

@@ -105,15 +105,15 @@ jobs:
             echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Install Pillow for icon generation
-        run: python3 -m pip install pillow
-
       - name: Generate and configure iOS project
         run: |
           if [ ! -d ios ]; then
             flutter create --platforms=ios --org com.bencao --project-name bencao_app .
           fi
-          python3 scripts/configure_ios.py
+          python3 -m venv .venv-ios
+          .venv-ios/bin/python -m pip install pillow
+          .venv-ios/bin/python scripts/configure_ios.py
+          rm -rf .venv-ios
 
       - name: Install Flutter dependencies
         run: flutter pub get
